@@ -9,13 +9,48 @@
 "detail_url":"Full URL to the saved-report detail page in admin"
 }
 @-->
-<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 720px; margin: 0 auto; padding: 1.5rem; color: #18181b;">
-    <h2 style="margin: 0 0 0.5rem; font-size: 1.375rem; font-weight: 700; color: #18181b;">{{var report_title}}</h2>
-    <p style="color: #71717a; font-size: 0.875rem; margin: 0 0 1rem;">Generated {{var run_date}}</p>
-    <p style="margin: 0 0 1.25rem; line-height: 1.6;">{{var narrative}}</p>
-    {{var body_html}}
-    <hr style="margin: 1.5rem 0; border: 0; border-top: 1px solid #e4e4e7;"/>
-    <p style="font-size: 0.85rem; color: #71717a; margin: 0;">
-        <a href="{{var detail_url}}" style="color: #2563eb; text-decoration: none;">View full report in admin</a>
-    </p>
-</div>
+<!DOCTYPE html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="color-scheme" content="light dark">
+    <title>{{var report_title}}</title>
+</head>
+<body style="margin:0; padding:0; width:100%; background-color:#f4f5f7; -webkit-text-size-adjust:100%; -ms-text-size-adjust:100%;">
+    <div style="display:none; max-height:0; overflow:hidden; opacity:0; mso-hide:all;">{{var report_title}} - generated {{var run_date}}.</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f4f5f7;">
+        <tr>
+            <td align="center" style="padding:24px 12px;">
+                <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%; max-width:600px; background-color:#ffffff; border-radius:8px; overflow:hidden; border:1px solid #e5e7eb;">
+                    <tr>
+                        <td style="background-color:#18181b; padding:20px 28px;">
+                            <span style="font-family:Arial,Helvetica,sans-serif; font-size:18px; line-height:24px; font-weight:bold; color:#ffffff;">{{var report_title}}</span>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td style="padding:28px;">
+                            <p style="margin:0 0 16px; font-family:Arial,Helvetica,sans-serif; font-size:13px; line-height:20px; color:#71717a;">Generated {{var run_date}}</p>
+                            <p style="margin:0 0 24px; font-family:Arial,Helvetica,sans-serif; font-size:15px; line-height:22px; color:#111827;">{{var narrative}}</p>
+                            {{var body_html}}
+                            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:24px;">
+                                <tr>
+                                    <td align="center" bgcolor="#2563eb" style="border-radius:6px;">
+                                        <a href="{{var detail_url}}" target="_blank" style="display:inline-block; padding:12px 28px; font-family:Arial,Helvetica,sans-serif; font-size:14px; line-height:20px; font-weight:bold; color:#ffffff; text-decoration:none; border-radius:6px;">View full report in admin</a>
+                                    </td>
+                                </tr>
+                            </table>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td style="padding:18px 28px; background-color:#f9fafb; border-top:1px solid #eef0f2;">
+                            <p style="margin:0; font-family:Arial,Helvetica,sans-serif; font-size:12px; line-height:18px; color:#9ca3af;">This is an automated report.</p>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    </table>
+</body>
+</html>
