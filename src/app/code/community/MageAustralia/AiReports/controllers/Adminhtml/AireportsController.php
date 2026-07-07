@@ -541,6 +541,119 @@ class MageAustralia_AiReports_Adminhtml_AireportsController extends Mage_Adminht
         }
     }
 
+    /**
+     * Distinct brand labels + category names for the result-header filter
+     * dropdowns. Read-only lists sourced the same way FilterResolver matches
+     * them, so anything selectable is guaranteed to resolve.
+     */
+    #[\Maho\Config\Route('/admin/aireports/filteroptions')]
+    public function filteroptionsAction(): void
+    {
+        try {
+            $conn = Mage::getSingleton('core/resource')->getConnection('core_read');
+            $r    = Mage::getSingleton('core/resource');
+
+            $brands = [];
+            $attr   = Mage::helper('aireports')->getBrandAttribute();
+            if ($attr !== null) {
+                $isOption = $attr['backend_type'] === 'int'
+                    && in_array($attr['frontend_input'], ['select', 'multiselect'], true);
+                if ($isOption) {
+                    $select = $conn->select()
+                        ->from(['eaov' => $r->getTableName('eav/attribute_option_value')], ['value'])
+                        ->joinInner(
+                            ['eao' => $r->getTableName('eav/attribute_option')],
+                            'eao.option_id = eaov.option_id',
+                            [],
+                        )
+                        ->where('eao.attribute_id = ?', (int) $attr['id'])
+                        ->where('eaov.store_id = ?', 0)
+                        ->where("eaov.value != ''");
+                } else {
+                    $select = $conn->select()
+                        ->distinct()
+                        ->from($r->getTableName('catalog/product') . '_' . $attr['backend_type'], ['value'])
+                        ->where('attribute_id = ?', (int) $attr['id'])
+                        ->where('store_id = ?', 0)
+                        ->where("value != ''");
+                }
+                foreach ($conn->fetchAll($select) as $row) {
+                    $brands[] = (string) $row['value'];
+                }
+                $brands = array_values(array_unique($brands));
+                sort($brands, SORT_NATURAL | SORT_FLAG_CASE);
+            }
+
+            $nameAttrId = (int) Mage::getSingleton('eav/config')
+                ->getAttribute('catalog_category', 'name')->getId();
+            $catTable = $r->getTableName('catalog/category');
+            $select   = $conn->select()
+                ->from(['cce' => $catTable], [])
+                ->joinInner(
+                    ['ccev' => $catTable . '_varchar'],
+                    "ccev.entity_id = cce.entity_id AND ccev.store_id = 0 AND ccev.attribute_id = {$nameAttrId}",
+                    ['name' => 'value'],
+                )
+                ->where('cce.level > ?', 1)
+                ->where("ccev.value != ''");
+            $categories = [];
+            foreach ($conn->fetchAll($select) as $row) {
+                $categories[] = (string) $row['name'];
+            }
+            $categories = array_values(array_unique($categories));
+            sort($categories, SORT_NATURAL | SORT_FLAG_CASE);
+
+            $this->_jsonSuccess(['brands' => $brands, 'categories' => $categories]);
+        } catch (\Throwable $e) {
+            Mage::log('AiReports filteroptions error: ' . $e->getMessage(), Mage::LOG_ERROR, 'aireports.log');
+            $this->_jsonError($e->getMessage());
+        }
+    }
+
+    /**
+     * Re-execute a query plan the client already holds (e.g. after changing the
+     * brand/category dropdowns) WITHOUT another LLM round-trip. The posted plan
+     * goes through the same schema validation + store-ACL clamping as a fresh
+     * LLM plan, and the executor applies the same PII masking - so this exposes
+     * nothing the generate flow doesn't.
+     */
+    #[\Maho\Config\Route('/admin/aireports/rerunplan')]
+    public function rerunplanAction(): void
+    {
+        try {
+            $planJson = (string) $this->getRequest()->getParam('query_plan_json', '');
+            if ($planJson === '') {
+                $this->_jsonError('Missing query_plan_json.');
+                return;
+            }
+            $plan = json_decode($planJson, true);
+            if (!is_array($plan)) {
+                $this->_jsonError('Invalid JSON.');
+                return;
+            }
+
+            $helper    = Mage::helper('aireports');
+            $stores    = $helper->getUserAccessibleStoreIds();
+            $validator = new MageAustralia_AiReports_Model_QueryPlanValidator($helper->getRegistry());
+            $valid     = $validator->validate($plan, $stores);
+
+            $executor = new MageAustralia_AiReports_Model_PrimitiveExecutor(
+                $helper->getRegistry(),
+                new MageAustralia_AiReports_Model_RenderEnvelopeBuilder(),
+                $helper,
+            );
+            $envelope = $executor->run($valid['plan'], $valid['effectiveStoreIds'], $valid['scopeWarning']);
+
+            $this->_jsonSuccess([
+                'envelope'   => $envelope,
+                'query_plan' => $valid['plan'],
+            ]);
+        } catch (\Throwable $e) {
+            Mage::log('AiReports rerunplan error: ' . $e->getMessage(), Mage::LOG_ERROR, 'aireports.log');
+            $this->_jsonError($e->getMessage());
+        }
+    }
+
     #[\Maho\Config\Route('/admin/aireports/rename')]
     public function renameAction(): void
     {

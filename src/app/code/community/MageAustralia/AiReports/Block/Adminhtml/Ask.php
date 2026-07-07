@@ -31,6 +31,16 @@ class MageAustralia_AiReports_Block_Adminhtml_Ask extends Mage_Adminhtml_Block_T
         return $this->getUrl('adminhtml/aireports/drill');
     }
 
+    public function getRerunUrl(): string
+    {
+        return $this->getUrl('adminhtml/aireports/rerunplan');
+    }
+
+    public function getFilterOptionsUrl(): string
+    {
+        return $this->getUrl('adminhtml/aireports/filteroptions');
+    }
+
     /** @return array<int, array{label:string, prompt:string}> */
     public function getSuggestions(): array
     {

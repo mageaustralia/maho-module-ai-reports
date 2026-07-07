@@ -10,6 +10,8 @@
      data-schedule-url="<?= $this->escapeUrl($this->getScheduleUrl()) ?>"
      data-run-log-url="<?= $this->escapeUrl($this->getRunLogUrl()) ?>"
      data-back-url="<?= $this->escapeUrl($this->getBackUrl()) ?>"
+     data-rerun-url="<?= $this->escapeUrl($this->getRerunUrl()) ?>"
+     data-filteroptions-url="<?= $this->escapeUrl($this->getFilterOptionsUrl()) ?>"
      data-schedule-enabled="<?= (int) $report->getData('schedule_enabled') ?>"
      data-schedule-cron-expr="<?= $this->escapeHtml((string) $report->getData('schedule_cron_expr')) ?>"
      data-email-recipients="<?= $this->escapeHtml((string) $report->getData('email_recipients')) ?>"
