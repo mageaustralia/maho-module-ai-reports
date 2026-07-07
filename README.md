@@ -9,6 +9,15 @@ interactive table or chart built from live store data, with no SQL required.
   a validated query plan, executes it, and renders the result.
 - **Six built-in primitives** - top_n, growth, time_series, breakdown, stock_vs_velocity,
   low_stock. Each has a JSON Schema contract validated before execution.
+- **Brand / category product-set filters** - questions like "revenue for Acme over the last
+  6 months", "Acme shoes sales vs same period last year" or "top Acme products" resolve the
+  brand and/or category (fuzzily, subcategories included) to the matching product set at
+  run time and filter top_n / breakdown / time_series / growth to it. The result header
+  shows what the filter resolved to ("Brand: Acme / Category: Shoes (214 products)");
+  a filter that matches nothing returns an explicit warning, never a silently unfiltered
+  report. Combine with time_series' `comparison_period` for filtered year-over-year charts.
+  Note: brand/category membership comes from the *current* catalog, so products deleted
+  from the catalog no longer contribute to filtered historical totals.
 - **Save and re-run** - save any ad-hoc report with a title, then run it again from the
   Saved Reports grid.
 - **CSV export** - download the table view of any result as a UTF-8 CSV file (BOM included

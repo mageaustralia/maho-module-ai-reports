@@ -15,6 +15,7 @@ class MageAustralia_AiReports_Model_RenderEnvelopeBuilder
      * @param array<int, array<string, mixed>> $blocks
      * @param int[]                            $scopeStoreIds
      * @param array{from: string, to: string, label: string}|null $period
+     * @param array{label: string, product_count: int, warning: ?string}|null $filters
      * @return array<string, mixed>
      */
     public function build(
@@ -28,6 +29,7 @@ class MageAustralia_AiReports_Model_RenderEnvelopeBuilder
         int $rowCount,
         bool $supportsDrilldown = true,
         ?array $period = null,
+        ?array $filters = null,
     ): array {
         return [
             'title'     => $title,
@@ -43,6 +45,9 @@ class MageAustralia_AiReports_Model_RenderEnvelopeBuilder
                     : null,
                 'supports_drilldown' => $supportsDrilldown,
                 'period'             => $period,
+                // {label, product_count, warning} when the plan carried a
+                // brand/category product-set filter; null otherwise.
+                'filters'            => $filters,
             ],
         ];
     }

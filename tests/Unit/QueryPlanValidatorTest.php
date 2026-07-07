@@ -36,6 +36,54 @@ final class QueryPlanValidatorTest extends TestCase
         $this->assertFalse($result['scopeWarning']);
     }
 
+    public function testPlanWithProductSetFiltersValidatesAgainstRealSchema(): void
+    {
+        $reg = new PrimitiveRegistry();
+        $reg->register(new \MageAustralia_AiReports_Model_Primitive_TopN());
+        $v = new Validator($reg);
+
+        $plan = [
+            'primitive' => 'top_n',
+            'args' => [
+                'metric'    => 'revenue',
+                'dimension' => 'product',
+                'period'    => ['type' => 'relative', 'value' => 'last_180_days'],
+                'limit'     => 20,
+                'filters'   => ['brand' => 'Acme', 'category' => 'shoes'],
+            ],
+            'render_hint' => ['primary' => 'bar_chart'],
+            'title' => 'Top brand products',
+            'narrative' => '',
+        ];
+
+        $result = $v->validate($plan, userAccessibleStoreIds: [1]);
+        $this->assertSame('Acme', $result['plan']['args']['filters']['brand']);
+    }
+
+    public function testPlanWithUnknownFilterKeyIsRejected(): void
+    {
+        $reg = new PrimitiveRegistry();
+        $reg->register(new \MageAustralia_AiReports_Model_Primitive_TopN());
+        $v = new Validator($reg);
+
+        $plan = [
+            'primitive' => 'top_n',
+            'args' => [
+                'metric'    => 'revenue',
+                'dimension' => 'product',
+                'period'    => ['type' => 'relative', 'value' => 'last_180_days'],
+                'limit'     => 20,
+                'filters'   => ['brands' => 'Acme'], // typo'd key must fail validation
+            ],
+            'render_hint' => ['primary' => 'bar_chart'],
+            'title' => 'T',
+            'narrative' => '',
+        ];
+
+        $this->expectException(\InvalidArgumentException::class);
+        $v->validate($plan, userAccessibleStoreIds: [1]);
+    }
+
     public function testRequestedStoreOutsideAclSetsWarning(): void
     {
         $reg = new PrimitiveRegistry();

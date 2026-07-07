@@ -94,6 +94,101 @@ final class PrimitiveExecutorTest extends TestCase
         }
     }
 
+    public function testFiltersAreResolvedIntoProductIdsBeforeExecution(): void
+    {
+        $reg = new PrimitiveRegistry();
+        $captor = new class implements PrimitiveInterface {
+            public array $seenArgs = [];
+            public function getName(): string { return 'top_n'; }
+            public function getDescription(): string { return ''; }
+            public function getArgsSchema(): array { return ['type' => 'object']; }
+            public function execute(array $a, array $s): array {
+                $this->seenArgs = $a;
+                return [['label' => 'X', 'value' => 5]];
+            }
+            public function getDefaultRender(): array { return ['primary' => 'table']; }
+            public function supportsDrilldown(): bool { return false; }
+            public function drill(array $a, array $s, array $k): ?array { return null; }
+        };
+        $reg->register($captor);
+
+        $stubResolver = new class {
+            public function apply(array $args): array
+            {
+                $args['product_ids'] = [11, 12];
+                return [
+                    'args'  => $args,
+                    'meta'  => ['label' => 'Brand: Acme', 'product_count' => 2, 'warning' => null],
+                    'empty' => false,
+                ];
+            }
+        };
+
+        $exec = new PrimitiveExecutor($reg, new RenderEnvelopeBuilder(), null, $stubResolver);
+        $env  = $exec->run(
+            plan: [
+                'primitive' => 'top_n',
+                'args'      => ['dimension' => 'product', 'filters' => ['brand' => 'Acme']],
+                'title'     => 'T',
+                'narrative' => '',
+            ],
+            effectiveStoreIds: [1],
+            scopeWarning: false,
+        );
+
+        $this->assertSame([11, 12], $captor->seenArgs['product_ids'],
+            'Resolved product set must reach the primitive');
+        $this->assertSame('Brand: Acme', $env['meta']['filters']['label']);
+        $this->assertSame(2, $env['meta']['filters']['product_count']);
+    }
+
+    public function testUnmatchedFilterShortCircuitsToEmptyResultWithWarning(): void
+    {
+        $reg = new PrimitiveRegistry();
+        $neverRun = new class implements PrimitiveInterface {
+            public bool $executed = false;
+            public function getName(): string { return 'top_n'; }
+            public function getDescription(): string { return ''; }
+            public function getArgsSchema(): array { return ['type' => 'object']; }
+            public function execute(array $a, array $s): array {
+                $this->executed = true;
+                return [['label' => 'LEAK', 'value' => 1]];
+            }
+            public function getDefaultRender(): array { return ['primary' => 'table']; }
+            public function supportsDrilldown(): bool { return true; }
+            public function drill(array $a, array $s, array $k): ?array { return null; }
+        };
+        $reg->register($neverRun);
+
+        $stubResolver = new class {
+            public function apply(array $args): array
+            {
+                return [
+                    'args'  => $args,
+                    'meta'  => ['label' => '', 'product_count' => 0, 'warning' => 'No catalog products matched brand "Nope".'],
+                    'empty' => true,
+                ];
+            }
+        };
+
+        $exec = new PrimitiveExecutor($reg, new RenderEnvelopeBuilder(), null, $stubResolver);
+        $env  = $exec->run(
+            plan: [
+                'primitive' => 'top_n',
+                'args'      => ['dimension' => 'product', 'filters' => ['brand' => 'Nope']],
+                'title'     => 'T',
+                'narrative' => '',
+            ],
+            effectiveStoreIds: [1],
+            scopeWarning: false,
+        );
+
+        $this->assertFalse($neverRun->executed,
+            'An unmatched filter must NOT run the primitive unfiltered');
+        $this->assertSame(0, $env['meta']['row_count']);
+        $this->assertStringContainsString('No catalog products matched', $env['meta']['filters']['warning']);
+    }
+
     public function testCustomerLabelsAreVisibleWhenHelperGrantsAccess(): void
     {
         $reg = new PrimitiveRegistry();

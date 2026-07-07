@@ -64,6 +64,13 @@ var AiReportsUtil = (function () {
         if (env.meta && env.meta.period && env.meta.period.label) {
             headHtml += '<p class="aireports-result__period">Period: ' + escapeHtml(env.meta.period.label) + '</p>';
         }
+        if (env.meta && env.meta.filters && env.meta.filters.label) {
+            var filterText = env.meta.filters.label;
+            if (env.meta.filters.product_count > 0) {
+                filterText += ' (' + env.meta.filters.product_count + ' products)';
+            }
+            headHtml += '<p class="aireports-result__period aireports-result__filters">Filtered - ' + escapeHtml(filterText) + '</p>';
+        }
         headHtml += '<p class="aireports-result__narrative">' + escapeHtml(env.narrative) + '</p>';
         head.innerHTML = headHtml;
         target.appendChild(head);
@@ -74,6 +81,20 @@ var AiReportsUtil = (function () {
             banner.textContent = env.meta.scope_warning;
             target.appendChild(banner);
         }
+
+        // A filter that matched nothing (or an empty intersection) surfaces as an
+        // explicit warning - the backend returns zero rows rather than silently
+        // dropping the filter.
+        if (env.meta && env.meta.filters && env.meta.filters.warning) {
+            var filterBanner = document.createElement('div');
+            filterBanner.className = 'aireports-result__warning';
+            filterBanner.textContent = env.meta.filters.warning;
+            target.appendChild(filterBanner);
+        }
+
+        // Interactive brand/category refinement: change the dropdowns and the
+        // same plan re-runs with the new filters (no LLM round-trip).
+        renderFilterBar(target, env, ctx, drillUrl);
 
         // Suppress per-row drill chevrons for primitives that don't support drilldown.
         var effectiveDrillUrl = (env.meta && env.meta.supports_drilldown === false) ? null : drillUrl;
@@ -115,6 +136,117 @@ var AiReportsUtil = (function () {
         if (actions.hasChildNodes()) {
             target.appendChild(actions);
         }
+    }
+
+    // One fetch of the brand/category option lists per page, shared by every
+    // rendered result.
+    var filterOptionsPromise = null;
+    function loadFilterOptions(url) {
+        if (!filterOptionsPromise) {
+            filterOptionsPromise = postForm(url, {}).then(function (data) {
+                if (!data.success) throw new Error(data.message || 'Failed to load filter options');
+                return { brands: data.brands || [], categories: data.categories || [] };
+            }).catch(function (err) {
+                filterOptionsPromise = null; // allow retry on next render
+                throw err;
+            });
+        }
+        return filterOptionsPromise;
+    }
+
+    var FILTERABLE_PRIMITIVES = ['top_n', 'breakdown', 'time_series', 'growth'];
+
+    // Pick the dropdown option matching the plan's (possibly fuzzy) filter term:
+    // case-insensitive equality first, then a unique substring match, else keep
+    // the raw term as an extra option so the current state stays visible.
+    function matchOption(term, options) {
+        if (!term) return '';
+        var t = term.toLowerCase();
+        for (var i = 0; i < options.length; i++) {
+            if (options[i].toLowerCase() === t) return options[i];
+        }
+        var subMatches = options.filter(function (o) { return o.toLowerCase().indexOf(t) !== -1; });
+        if (subMatches.length === 1) return subMatches[0];
+        return term;
+    }
+
+    function buildFilterSelect(labelText, options, selected) {
+        var wrap = document.createElement('label');
+        wrap.className = 'aireports-filterbar__field';
+        var span = document.createElement('span');
+        span.textContent = labelText;
+        wrap.appendChild(span);
+        var select = document.createElement('select');
+        var all = document.createElement('option');
+        all.value = '';
+        all.textContent = 'All';
+        select.appendChild(all);
+        var seen = false;
+        options.forEach(function (o) {
+            var opt = document.createElement('option');
+            opt.value = o;
+            opt.textContent = o;
+            if (o === selected) { opt.selected = true; seen = true; }
+            select.appendChild(opt);
+        });
+        if (selected && !seen) {
+            // Raw fuzzy term not in the list - show it so state isn't hidden.
+            var raw = document.createElement('option');
+            raw.value = selected;
+            raw.textContent = selected;
+            raw.selected = true;
+            select.appendChild(raw);
+        }
+        wrap.appendChild(select);
+        return { wrap: wrap, select: select };
+    }
+
+    function renderFilterBar(target, env, ctx, drillUrl) {
+        if (!ctx || !ctx.queryPlan || !ctx.rerunUrl || !ctx.filterOptionsUrl) return;
+        if (FILTERABLE_PRIMITIVES.indexOf(ctx.queryPlan.primitive) === -1) return;
+
+        var bar = document.createElement('div');
+        bar.className = 'aireports-filterbar';
+        bar.textContent = 'Loading filters...';
+        target.appendChild(bar);
+
+        loadFilterOptions(ctx.filterOptionsUrl).then(function (opts) {
+            var current = (ctx.queryPlan.args && ctx.queryPlan.args.filters) || {};
+            var brandSel = buildFilterSelect('Brand', opts.brands, matchOption(current.brand, opts.brands));
+            var catSel   = buildFilterSelect('Category', opts.categories, matchOption(current.category, opts.categories));
+
+            var applyBtn = document.createElement('button');
+            applyBtn.type = 'button';
+            applyBtn.className = 'aireports-filterbar__apply';
+            applyBtn.textContent = 'Apply';
+            applyBtn.addEventListener('click', async function () {
+                var plan = JSON.parse(JSON.stringify(ctx.queryPlan));
+                plan.args = plan.args || {};
+                var brand = brandSel.select.value || null;
+                var category = catSel.select.value || null;
+                if (brand || category) {
+                    plan.args.filters = { brand: brand, category: category };
+                } else {
+                    delete plan.args.filters;
+                }
+                AiReportsUtil.renderLoading(target);
+                try {
+                    var data = await postForm(ctx.rerunUrl, { query_plan_json: JSON.stringify(plan) });
+                    if (!data.success) { renderError(target, data.message); return; }
+                    ctx.queryPlan = data.query_plan || plan;
+                    renderEnvelope(target, data.envelope, ctx, drillUrl);
+                } catch (err) {
+                    renderError(target, err.message);
+                }
+            });
+
+            bar.textContent = '';
+            bar.appendChild(brandSel.wrap);
+            bar.appendChild(catSel.wrap);
+            bar.appendChild(applyBtn);
+        }).catch(function () {
+            bar.remove(); // options unavailable (e.g. no brand attribute) - degrade silently
+        });
     }
 
     function renderBlock(block, ctx, drillUrl) {
@@ -398,6 +530,8 @@ window.aireportsSavedView = (function () {
             deleteUrl: root.dataset.deleteUrl,
             backUrl:   root.dataset.backUrl,
             drillUrl:  root.dataset.drillUrl || null,
+            rerunUrl:  root.dataset.rerunUrl || null,
+            filterOptionsUrl: root.dataset.filteroptionsUrl || null,
             pinUrl:    root.dataset.pinUrl || null,
             unpinUrl:  root.dataset.unpinUrl || null,
             target:    root.querySelector('[data-aireports-result]'),
@@ -428,6 +562,8 @@ window.aireportsSavedView = (function () {
                 saveUrl:   null,
                 exportUrl: null,
                 queryPlan: c.queryPlan,
+                rerunUrl:  c.rerunUrl,
+                filterOptionsUrl: c.filterOptionsUrl,
             }, c.drillUrl);
         } catch (err) {
             AiReportsUtil.renderError(c.target, err.message);
@@ -549,6 +685,8 @@ window.aireportsSavedView = (function () {
         var saveUrl = root.dataset.saveUrl;
         var exportUrl = root.dataset.exportUrl;
         var drillUrl = root.dataset.drillUrl || null;
+        var rerunUrl = root.dataset.rerunUrl || null;
+        var filterOptionsUrl = root.dataset.filteroptionsUrl || null;
 
         root.querySelectorAll('[data-aireports-chip]').forEach(function (chip) {
             chip.addEventListener('click', function () {
@@ -569,6 +707,8 @@ window.aireportsSavedView = (function () {
                     exportUrl: exportUrl,
                     queryPlan: data.query_plan,
                     renderHint: data.render_hint,
+                    rerunUrl: rerunUrl,
+                    filterOptionsUrl: filterOptionsUrl,
                 }, drillUrl);
             } catch (err) {
                 AiReportsUtil.renderError(result, err.message);

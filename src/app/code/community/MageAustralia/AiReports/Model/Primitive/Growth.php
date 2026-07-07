@@ -39,6 +39,12 @@ class MageAustralia_AiReports_Model_Primitive_Growth implements MageAustralia_Ai
                 'period_b'  => MageAustralia_AiReports_Model_PeriodNormalizer::schema(),
                 'limit'     => ['type' => 'integer', 'minimum' => 1, 'maximum' => 200],
                 'store_ids' => ['type' => ['array', 'null'], 'items' => ['type' => 'integer']],
+                'product_ids' => [
+                    'type'        => ['array', 'null'],
+                    'items'       => ['type' => 'integer'],
+                    'description' => 'Optional list of product IDs to filter both periods to (for queries about specific products).',
+                ],
+                'filters'   => MageAustralia_AiReports_Model_FilterResolver::schema(),
             ],
         ];
     }
@@ -59,8 +65,11 @@ class MageAustralia_AiReports_Model_Primitive_Growth implements MageAustralia_Ai
         $b      = $norm->resolve($args['period_b']);
 
         $topN  = new MageAustralia_AiReports_Model_Primitive_TopN();
-        $argsA = ['metric' => $args['metric'], 'dimension' => $args['dimension'], 'period' => $args['period_a'], 'limit' => max(50, $args['limit'] * 3)];
-        $argsB = ['metric' => $args['metric'], 'dimension' => $args['dimension'], 'period' => $args['period_b'], 'limit' => max(50, $args['limit'] * 3)];
+        // product_ids (explicit, or resolved from a brand/category filter by the
+        // executor) constrains BOTH periods so the comparison stays apples-to-apples.
+        $productIds = $args['product_ids'] ?? null;
+        $argsA = ['metric' => $args['metric'], 'dimension' => $args['dimension'], 'period' => $args['period_a'], 'limit' => max(50, $args['limit'] * 3), 'product_ids' => $productIds];
+        $argsB = ['metric' => $args['metric'], 'dimension' => $args['dimension'], 'period' => $args['period_b'], 'limit' => max(50, $args['limit'] * 3), 'product_ids' => $productIds];
         $rowsA = $conn->fetchAll($topN->buildSelect($conn, $r, $argsA, $scopeStoreIds, $a));
         $rowsB = $conn->fetchAll($topN->buildSelect($conn, $r, $argsB, $scopeStoreIds, $b));
 
@@ -163,8 +172,12 @@ class MageAustralia_AiReports_Model_Primitive_Growth implements MageAustralia_Ai
         $a    = $norm->resolve($args['period_a']);
         $b    = $norm->resolve($args['period_b']);
 
-        $rowsA = $this->fetchDrillRows($conn, $r, $dimension, $linkId, $scopeStoreIds, $a, 'A');
-        $rowsB = $this->fetchDrillRows($conn, $r, $dimension, $linkId, $scopeStoreIds, $b, 'B');
+        // Resolved brand/category filter set (the controller resolves `filters`
+        // into product_ids before drilling) - constrain both periods' rows.
+        $productIds = !empty($args['product_ids']) ? array_map('intval', $args['product_ids']) : null;
+
+        $rowsA = $this->fetchDrillRows($conn, $r, $dimension, $linkId, $scopeStoreIds, $a, 'A', $productIds);
+        $rowsB = $this->fetchDrillRows($conn, $r, $dimension, $linkId, $scopeStoreIds, $b, 'B', $productIds);
 
         // Merge and sort most-recent first, capped at 100 total.
         $merged = array_merge($rowsA, $rowsB);
@@ -178,6 +191,7 @@ class MageAustralia_AiReports_Model_Primitive_Growth implements MageAustralia_Ai
     /**
      * @param int[]                        $scopeStoreIds
      * @param array{from:string,to:string} $period
+     * @param int[]|null                   $productIds
      * @return array<int, array<string, mixed>>
      */
     private function fetchDrillRows(
@@ -188,6 +202,7 @@ class MageAustralia_AiReports_Model_Primitive_Growth implements MageAustralia_Ai
         array $scopeStoreIds,
         array $period,
         string $periodLabel,
+        ?array $productIds = null,
     ): array {
         $orderItem = $r->getTableName('sales/order_item');
         $order     = $r->getTableName('sales/order');
@@ -203,6 +218,10 @@ class MageAustralia_AiReports_Model_Primitive_Growth implements MageAustralia_Ai
 
         if (!empty($scopeStoreIds)) {
             $select->where('o.store_id IN (?)', $scopeStoreIds);
+        }
+
+        if (!empty($productIds)) {
+            $select->where('oi.product_id IN (?)', $productIds);
         }
 
         $periodExpr = new Maho\Db\Expr($conn->quote($periodLabel));

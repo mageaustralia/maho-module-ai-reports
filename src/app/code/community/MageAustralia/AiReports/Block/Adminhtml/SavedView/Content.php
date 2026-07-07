@@ -44,4 +44,12 @@ class MageAustralia_AiReports_Block_Adminhtml_SavedView_Content extends Mage_Adm
     {
         return $this->getUrl('adminhtml/aireports/runLog');
     }
+    public function getRerunUrl(): string
+    {
+        return $this->getUrl('adminhtml/aireports/rerunplan');
+    }
+    public function getFilterOptionsUrl(): string
+    {
+        return $this->getUrl('adminhtml/aireports/filteroptions');
+    }
 }

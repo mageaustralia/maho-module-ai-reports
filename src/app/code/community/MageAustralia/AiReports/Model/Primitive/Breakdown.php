@@ -42,6 +42,7 @@ class MageAustralia_AiReports_Model_Primitive_Breakdown implements MageAustralia
                     'items'       => ['type' => 'integer'],
                     'description' => 'Optional list of product IDs to filter results to (for queries about specific products).',
                 ],
+                'filters' => MageAustralia_AiReports_Model_FilterResolver::schema(),
             ],
         ];
     }

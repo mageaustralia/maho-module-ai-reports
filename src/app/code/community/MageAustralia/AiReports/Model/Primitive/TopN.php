@@ -46,6 +46,7 @@ class MageAustralia_AiReports_Model_Primitive_TopN implements MageAustralia_AiRe
                     'items'       => ['type' => 'integer'],
                     'description' => 'Optional list of product IDs to filter results to (for queries about specific products).',
                 ],
+                'filters' => MageAustralia_AiReports_Model_FilterResolver::schema(),
                 'display_metrics' => [
                     'type'        => ['array', 'null'],
                     'items'       => ['type' => 'string', 'enum' => ['qty_sold', 'revenue', 'net_revenue', 'order_count', 'aov', 'margin', 'discount_total', 'tax_total', 'shipping_total']],
@@ -436,12 +437,18 @@ class MageAustralia_AiReports_Model_Primitive_TopN implements MageAustralia_AiRe
         $r      = Mage::getSingleton('core/resource');
         $period = Mage::helper('aireports')->newPeriodNormalizer()->resolve($args['period']);
 
-        return $this->buildDrillRows($conn, $r, $dimension, $linkId, $scopeStoreIds, $period, $labelKey);
+        // product_ids may carry a resolved brand/category filter (the controller
+        // resolves `filters` before drilling) - the drill must honour it, or a
+        // row drilled from a filtered report would list unfiltered contributors.
+        $productIds = !empty($args['product_ids']) ? array_map('intval', $args['product_ids']) : null;
+
+        return $this->buildDrillRows($conn, $r, $dimension, $linkId, $scopeStoreIds, $period, $labelKey, $productIds);
     }
 
     /**
      * @param int[] $scopeStoreIds
      * @param array{from:string,to:string} $period
+     * @param int[]|null $productIds
      * @return array<int, array<string, mixed>>
      */
     private function buildDrillRows(
@@ -452,6 +459,7 @@ class MageAustralia_AiReports_Model_Primitive_TopN implements MageAustralia_AiRe
         array $scopeStoreIds,
         array $period,
         ?string $labelKey = null,
+        ?array $productIds = null,
     ): array {
         $orderItem = $r->getTableName('sales/order_item');
         $order     = $r->getTableName('sales/order');
@@ -476,6 +484,12 @@ class MageAustralia_AiReports_Model_Primitive_TopN implements MageAustralia_AiRe
 
         if (!empty($scopeStoreIds)) {
             $select->where('o.store_id IN (?)', $scopeStoreIds);
+        }
+
+        // Resolved brand/category filter set (see drill()) - intersects whatever
+        // per-dimension constraint the switch below adds.
+        if (!empty($productIds)) {
+            $select->where('oi.product_id IN (?)', $productIds);
         }
 
         // For dimensions where the drill returns all items in matching orders (store, customer,

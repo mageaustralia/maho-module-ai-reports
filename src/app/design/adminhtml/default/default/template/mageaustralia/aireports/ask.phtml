@@ -7,7 +7,9 @@
      data-generate-url="<?= $this->escapeUrl($this->getGenerateUrl()) ?>"
      data-save-url="<?= $this->escapeUrl($this->getSaveUrl()) ?>"
      data-export-url="<?= $this->escapeUrl($this->getExportUrl()) ?>"
-     data-drill-url="<?= $this->escapeUrl($this->getDrillUrl()) ?>">
+     data-drill-url="<?= $this->escapeUrl($this->getDrillUrl()) ?>"
+     data-rerun-url="<?= $this->escapeUrl($this->getRerunUrl()) ?>"
+     data-filteroptions-url="<?= $this->escapeUrl($this->getFilterOptionsUrl()) ?>">
     <form class="aireports-ask__form" data-aireports-form>
         <input type="text" class="aireports-ask__input" data-aireports-input
                placeholder="<?= $this->escapeHtml($this->__('Ask a question - e.g. "Top sellers last month"')) ?>"

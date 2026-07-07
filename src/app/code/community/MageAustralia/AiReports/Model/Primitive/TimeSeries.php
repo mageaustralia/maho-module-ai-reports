@@ -45,6 +45,7 @@ class MageAustralia_AiReports_Model_Primitive_TimeSeries implements MageAustrali
                     'items'       => ['type' => 'integer'],
                     'description' => 'Optional list of product IDs to filter results to (for queries about specific products).',
                 ],
+                'filters'           => MageAustralia_AiReports_Model_FilterResolver::schema(),
             ],
         ];
     }
@@ -86,11 +87,46 @@ class MageAustralia_AiReports_Model_Primitive_TimeSeries implements MageAustrali
         }
 
         $comparisonPeriod = $normalizer->resolve($args['comparison_period']);
+
+        // Guard against a degenerate comparison window: if it overlaps the
+        // primary period at all, the plan is comparing a window with (mostly)
+        // itself - an LLM date-arithmetic slip we have seen in the wild (same
+        // year, one day off). The dominant intent behind any comparison is
+        // "same window one year earlier", so auto-correct to that and log it.
+        if (self::periodsOverlap($primaryPeriod, $comparisonPeriod)) {
+            $comparisonPeriod = self::shiftPeriodYears($primaryPeriod, -1);
+            Mage::log(
+                'AiReports time_series: comparison_period overlapped the primary period - auto-corrected to primary minus 1 year (' . $comparisonPeriod['from'] . ' .. ' . $comparisonPeriod['to'] . ')',
+                Mage::LOG_INFO,
+                'aireports.log',
+            );
+        }
+
         $comparisonRows   = $this->fetchPeriodRows($conn, $r, $args, $scopeStoreIds, $comparisonPeriod, 'Comparison');
         $comparisonShaped = $this->shapeRows($comparisonRows);
 
-        $aligned = $this->alignByBucketIndex($primaryShaped, $comparisonShaped, $primaryPeriod, $comparisonPeriod);
+        $aligned = $this->alignByBucketIndex($primaryShaped, $comparisonShaped, $primaryPeriod, $comparisonPeriod, (string) $args['granularity']);
         return array_merge($primaryShaped, $aligned);
+    }
+
+    /** @param array{from:string,to:string} $a @param array{from:string,to:string} $b */
+    public static function periodsOverlap(array $a, array $b): bool
+    {
+        // Same 'Y-m-d H:i:s' format, so string comparison is chronological.
+        return $b['from'] <= $a['to'] && $b['to'] >= $a['from'];
+    }
+
+    /**
+     * @param array{from:string,to:string} $period
+     * @return array{from:string,to:string}
+     */
+    public static function shiftPeriodYears(array $period, int $years): array
+    {
+        $shift = static function (string $date) use ($years): string {
+            $sign = $years >= 0 ? '+' : '';
+            return (new \DateTimeImmutable($date))->modify("{$sign}{$years} years")->format('Y-m-d H:i:s');
+        };
+        return ['from' => $shift($period['from']), 'to' => $shift($period['to'])];
     }
 
     /**
@@ -164,10 +200,16 @@ class MageAustralia_AiReports_Model_Primitive_TimeSeries implements MageAustrali
     }
 
     /**
-     * Re-key comparison rows so their dates align with the primary period's x-axis.
-     * Each comparison bucket gets the date offset (from comparison_period start) and is
-     * mapped to the corresponding date in the primary period. This way both series share
-     * one x-axis on the chart instead of producing a wide gappy axis.
+     * Re-key comparison rows so their dates land EXACTLY on the primary period's
+     * bucket dates: the k-th calendar bucket of the comparison window maps to the
+     * k-th calendar bucket of the primary window. SQL emits month buckets as
+     * month-starts and week buckets as Mondays, so alignment must step in the
+     * same calendar units - a naive day-offset shift lands comparison months on
+     * month-ENDS (primaryStart + 24 days etc.), the two series then share no
+     * x values, and the chart renders each series as spikes-to-zero on the other
+     * series' dates. Calendar-index stepping also survives gaps (a bucket with
+     * no sales) because the index is computed from the window start, not from
+     * the neighbouring rows.
      *
      * @param array<int, array<string, mixed>> $primary
      * @param array<int, array<string, mixed>> $comparison
@@ -175,36 +217,62 @@ class MageAustralia_AiReports_Model_Primitive_TimeSeries implements MageAustrali
      * @param array{from:string,to:string} $comparisonPeriod
      * @return array<int, array<string, mixed>>
      */
-    public function alignByBucketIndex(array $primary, array $comparison, array $primaryPeriod, array $comparisonPeriod): array
+    public function alignByBucketIndex(array $primary, array $comparison, array $primaryPeriod, array $comparisonPeriod, string $granularity = 'day'): array
     {
         if (empty($comparison)) {
             return [];
         }
 
-        $primaryStart    = new \DateTimeImmutable(substr($primaryPeriod['from'], 0, 10));
-        $comparisonStart = new \DateTimeImmutable(substr($comparisonPeriod['from'], 0, 10));
-
-        $primaryDates = [];
-        foreach ($primary as $row) {
-            $primaryDates[$row['date']] = true;
-        }
+        $primaryBase    = self::bucketStart(substr($primaryPeriod['from'], 0, 10), $granularity);
+        $comparisonBase = self::bucketStart(substr($comparisonPeriod['from'], 0, 10), $granularity);
 
         $aligned = [];
         foreach ($comparison as $row) {
-            $compareDate    = new \DateTimeImmutable($row['date']);
-            $offsetDays     = (int) $compareDate->diff($comparisonStart)->format('%r%a');
-            $offsetDaysAbs  = abs($offsetDays);
-            $alignedDateObj = $primaryStart->modify("+$offsetDaysAbs days");
-            $alignedDate    = $alignedDateObj->format('Y-m-d');
+            $bucket = new \DateTimeImmutable(substr((string) $row['date'], 0, 10));
+            $index  = self::bucketIndex($comparisonBase, $bucket, $granularity);
 
             $aligned[] = [
-                'date'         => $alignedDate,
+                'date'         => self::stepBuckets($primaryBase, $index, $granularity)->format('Y-m-d'),
                 'series_label' => $row['series_label'],
                 'value'        => $row['value'],
             ];
         }
 
         return $aligned;
+    }
+
+    /** First bucket date containing $date, matching the SQL bucket expressions. */
+    private static function bucketStart(string $date, string $granularity): \DateTimeImmutable
+    {
+        $d = new \DateTimeImmutable($date);
+        return match ($granularity) {
+            'month' => $d->modify('first day of this month'),
+            // SQL uses WEEKDAY() (Monday = 0); N is ISO-8601 (Monday = 1).
+            'week'  => $d->modify('-' . ((int) $d->format('N') - 1) . ' days'),
+            default => $d,
+        };
+    }
+
+    /** Signed number of calendar buckets between $base and $bucket. */
+    private static function bucketIndex(\DateTimeImmutable $base, \DateTimeImmutable $bucket, string $granularity): int
+    {
+        return match ($granularity) {
+            'month' => ((int) $bucket->format('Y') - (int) $base->format('Y')) * 12
+                     + ((int) $bucket->format('n') - (int) $base->format('n')),
+            'week'  => intdiv((int) $base->diff($bucket)->format('%r%a'), 7),
+            default => (int) $base->diff($bucket)->format('%r%a'),
+        };
+    }
+
+    /** $base advanced by $index calendar buckets. */
+    private static function stepBuckets(\DateTimeImmutable $base, int $index, string $granularity): \DateTimeImmutable
+    {
+        $sign = $index >= 0 ? '+' : '';
+        return match ($granularity) {
+            'month' => $base->modify("{$sign}{$index} months"),
+            'week'  => $base->modify($sign . ($index * 7) . ' days'),
+            default => $base->modify("{$sign}{$index} days"),
+        };
     }
 
     /**

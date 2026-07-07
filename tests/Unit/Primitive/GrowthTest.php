@@ -43,4 +43,12 @@ final class GrowthTest extends TestCase
         $this->assertSame('B', $rows[0]['label']);
         $this->assertSame('A', $rows[1]['label']);
     }
+
+    public function testArgsSchemaExposesProductSetFilters(): void
+    {
+        $schema = (new Growth())->getArgsSchema();
+        $this->assertArrayHasKey('filters', $schema['properties'], 'primitive must accept the filters arg');
+        $this->assertArrayHasKey('brand', $schema['properties']['filters']['properties']);
+        $this->assertArrayHasKey('category', $schema['properties']['filters']['properties']);
+    }
 }
