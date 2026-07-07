@@ -15,11 +15,16 @@ class MageAustralia_AiReports_Model_PrimitiveExecutor
      * @param object|null $helper  Any object with a canSeeCustomerPii(): bool method
      *                             (typically MageAustralia_AiReports_Helper_Data).
      *                             Typed as object so unit tests can pass lightweight stubs.
+     * @param object|null $filterResolver  Any object with an apply(array): array method
+     *                                     (typically MageAustralia_AiReports_Model_FilterResolver).
+     *                                     Typed as object so unit tests can pass lightweight stubs;
+     *                                     defaults to the real resolver lazily.
      */
     public function __construct(
         private MageAustralia_AiReports_Model_PrimitiveRegistry $registry,
         private MageAustralia_AiReports_Model_RenderEnvelopeBuilder $envelopeBuilder,
         private ?object $helper = null,
+        private ?object $filterResolver = null,
     ) {}
 
     /**
@@ -30,14 +35,44 @@ class MageAustralia_AiReports_Model_PrimitiveExecutor
     public function run(array $plan, array $effectiveStoreIds, bool $scopeWarning): array
     {
         $primitive = $this->registry->get($plan['primitive']);
+        $args      = $plan['args'] ?? [];
+
+        // Resolve declarative filters ({brand, category}) into a product-ID set
+        // feeding the primitives' product_ids mechanism. Resolution happens here
+        // (not at plan time) so saved/scheduled reports track the live catalog.
+        // A filter that matches nothing returns an explicit empty result with a
+        // warning - NEVER a silently-unfiltered report.
+        $filterMeta = null;
+        if (!empty($args['filters']) && is_array($args['filters'])) {
+            $resolver = $this->filterResolver ?? new MageAustralia_AiReports_Model_FilterResolver();
+            $applied  = $resolver->apply($args);
+            $filterMeta = $applied['meta'];
+            if ($applied['empty']) {
+                return $this->envelopeBuilder->build(
+                    title: (string) ($plan['title'] ?? ''),
+                    narrative: (string) ($plan['narrative'] ?? ''),
+                    blocks: [['type' => 'table', 'columns' => [], 'rows' => []]],
+                    scopeStoreIds: $effectiveStoreIds,
+                    scopeWarning: $scopeWarning,
+                    elapsedMs: 0,
+                    executedAt: new \DateTimeImmutable('now'),
+                    rowCount: 0,
+                    supportsDrilldown: false,
+                    period: $this->resolvePeriodMeta($args['period'] ?? null),
+                    filters: $filterMeta,
+                );
+            }
+            $args = $applied['args'];
+        }
+
         $start = microtime(true);
-        $rows  = $primitive->execute($plan['args'] ?? [], $effectiveStoreIds);
+        $rows  = $primitive->execute($args, $effectiveStoreIds);
         $elapsedMs = (int) ((microtime(true) - $start) * 1000);
 
-        $rows = $this->maybeApplyPiiMask($rows, $plan['args'] ?? []);
+        $rows = $this->maybeApplyPiiMask($rows, $args);
 
         $renderHint = $plan['render_hint'] ?? $primitive->getDefaultRender();
-        $blocks     = $this->buildBlocks($rows, $renderHint, $primitive->getName(), $plan['args'] ?? []);
+        $blocks     = $this->buildBlocks($rows, $renderHint, $primitive->getName(), $args);
 
         return $this->envelopeBuilder->build(
             title: (string) ($plan['title'] ?? ''),
@@ -49,7 +84,8 @@ class MageAustralia_AiReports_Model_PrimitiveExecutor
             executedAt: new \DateTimeImmutable('now'),
             rowCount: count($rows),
             supportsDrilldown: $primitive->supportsDrilldown(),
-            period: $this->resolvePeriodMeta($plan['args']['period'] ?? null),
+            period: $this->resolvePeriodMeta($args['period'] ?? null),
+            filters: $filterMeta,
         );
     }
 

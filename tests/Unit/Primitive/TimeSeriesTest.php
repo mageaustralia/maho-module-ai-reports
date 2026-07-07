@@ -32,4 +32,12 @@ final class TimeSeriesTest extends TestCase
         $this->assertSame('Total', $rows[0]['series_label']);
         $this->assertSame(12345.67, $rows[0]['value']);
     }
+
+    public function testArgsSchemaExposesProductSetFilters(): void
+    {
+        $schema = (new TimeSeries())->getArgsSchema();
+        $this->assertArrayHasKey('filters', $schema['properties'], 'primitive must accept the filters arg');
+        $this->assertArrayHasKey('brand', $schema['properties']['filters']['properties']);
+        $this->assertArrayHasKey('category', $schema['properties']['filters']['properties']);
+    }
 }

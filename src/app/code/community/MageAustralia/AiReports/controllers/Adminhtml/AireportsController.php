@@ -518,7 +518,18 @@ class MageAustralia_AiReports_Adminhtml_AireportsController extends Mage_Adminht
             $validator = new MageAustralia_AiReports_Model_QueryPlanValidator($helper->getRegistry());
             $valid = $validator->validate($plan, $stores);
             $primitive = $helper->getRegistry()->get($valid['plan']['primitive']);
-            $rows = $primitive->drill($valid['plan']['args'] ?? [], $valid['effectiveStoreIds'], $rowKey);
+            $args = $valid['plan']['args'] ?? [];
+            // Resolve any brand/category filter into product_ids so the drill
+            // shows the same filtered universe the report rows came from.
+            if (!empty($args['filters']) && is_array($args['filters'])) {
+                $applied = (new MageAustralia_AiReports_Model_FilterResolver())->apply($args);
+                if ($applied['empty']) {
+                    $this->_jsonSuccess(['rows' => []]);
+                    return;
+                }
+                $args = $applied['args'];
+            }
+            $rows = $primitive->drill($args, $valid['effectiveStoreIds'], $rowKey);
             if ($rows === null) {
                 $this->_jsonError('Drilldown not supported for this primitive.');
                 return;

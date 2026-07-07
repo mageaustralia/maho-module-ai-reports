@@ -74,4 +74,12 @@ final class TopNTest extends TestCase
         $this->assertSame(12345.67, $rows[0]['revenue']);
         $this->assertSame(99, $rows[0]['qty_sold']);
     }
+
+    public function testArgsSchemaExposesProductSetFilters(): void
+    {
+        $schema = (new TopN())->getArgsSchema();
+        $this->assertArrayHasKey('filters', $schema['properties'], 'primitive must accept the filters arg');
+        $this->assertArrayHasKey('brand', $schema['properties']['filters']['properties']);
+        $this->assertArrayHasKey('category', $schema['properties']['filters']['properties']);
+    }
 }

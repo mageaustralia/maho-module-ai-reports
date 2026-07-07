@@ -64,6 +64,13 @@ var AiReportsUtil = (function () {
         if (env.meta && env.meta.period && env.meta.period.label) {
             headHtml += '<p class="aireports-result__period">Period: ' + escapeHtml(env.meta.period.label) + '</p>';
         }
+        if (env.meta && env.meta.filters && env.meta.filters.label) {
+            var filterText = env.meta.filters.label;
+            if (env.meta.filters.product_count > 0) {
+                filterText += ' (' + env.meta.filters.product_count + ' products)';
+            }
+            headHtml += '<p class="aireports-result__period aireports-result__filters">Filtered - ' + escapeHtml(filterText) + '</p>';
+        }
         headHtml += '<p class="aireports-result__narrative">' + escapeHtml(env.narrative) + '</p>';
         head.innerHTML = headHtml;
         target.appendChild(head);
@@ -73,6 +80,16 @@ var AiReportsUtil = (function () {
             banner.className = 'aireports-result__warning';
             banner.textContent = env.meta.scope_warning;
             target.appendChild(banner);
+        }
+
+        // A filter that matched nothing (or an empty intersection) surfaces as an
+        // explicit warning - the backend returns zero rows rather than silently
+        // dropping the filter.
+        if (env.meta && env.meta.filters && env.meta.filters.warning) {
+            var filterBanner = document.createElement('div');
+            filterBanner.className = 'aireports-result__warning';
+            filterBanner.textContent = env.meta.filters.warning;
+            target.appendChild(filterBanner);
         }
 
         // Suppress per-row drill chevrons for primitives that don't support drilldown.

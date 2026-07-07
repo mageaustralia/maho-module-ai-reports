@@ -36,4 +36,12 @@ final class BreakdownTest extends TestCase
         ], dimension: 'category');
         $this->assertSame(0.0, $rows[0]['share_pct']);
     }
+
+    public function testArgsSchemaExposesProductSetFilters(): void
+    {
+        $schema = (new Breakdown())->getArgsSchema();
+        $this->assertArrayHasKey('filters', $schema['properties'], 'primitive must accept the filters arg');
+        $this->assertArrayHasKey('brand', $schema['properties']['filters']['properties']);
+        $this->assertArrayHasKey('category', $schema['properties']['filters']['properties']);
+    }
 }
